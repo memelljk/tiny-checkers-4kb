@@ -317,14 +317,7 @@ def order(ply, n, tt_m, tt_c):
         if m == tt_m and c == tt_c:
             s = 600000
         elif c:
-            v = 0
-            t = c
-            while t:
-                lsb = t & -t
-                sq = lsb.bit_length() - 1
-                t ^= lsb
-                v += 3 if (K >> sq) & 1 else 1
-            s = 500000 + v * 10 + ((m >> 10) & 1)
+            s = 500000 + (c.bit_count() + 2 * (c & K).bit_count()) * 10 + ((m >> 10) & 1)
         elif (m >> 10) & 1:
             s = 400000
         elif m == k0:
@@ -364,9 +357,11 @@ def negamax(depth, alpha, beta, ply):
     tt_m = -1
     tt_c = 0
     if ent is not None:
-        sc, fl = ent[1], ent[2]
-        tt_m, tt_c = ent[3], ent[4]
-        if ent[0] >= depth:
+        sc = ((ent >> 8) & 524287) - 262144
+        fl = (ent >> 6) & 3
+        tt_m = (ent >> 27) & 2047
+        tt_c = (ent >> 38) & 0xFFFFFFFF
+        if (ent & 63) >= depth:
             if sc > MATE - 200:
                 sc -= ply
             elif sc < -MATE + 200:
@@ -377,13 +372,16 @@ def negamax(depth, alpha, beta, ply):
                 return sc
             if fl == 3 and sc <= alpha:
                 return sc
-    order(ply, n, tt_m, tt_c)
+    if n > 1:
+        order(ply, n, tt_m, tt_c)
     ml = ML[ply]
     mc = MC[ply]
     a0 = alpha
     best = -MATE - 1
     bm = ml[0]
     bc = mc[0]
+    k0 = KILL[ply * 2]
+    k1 = KILL[ply * 2 + 1]
     for i in range(n):
         m = ml[i]
         c = mc[i]
@@ -391,8 +389,10 @@ def negamax(depth, alpha, beta, ply):
         if i == 0:
             sc = -negamax(depth - 1, -beta, -alpha, ply + 1)
         else:
-            sc = -negamax(depth - 1, -alpha - 1, -alpha, ply + 1)
-            if not ABORT and alpha < sc < beta:
+            red = 1 if (depth >= 3 and i >= 3 and c == 0 and not (m >> 10) & 1
+                        and m != k0 and m != k1) else 0
+            sc = -negamax(depth - 1 - red, -alpha - 1, -alpha, ply + 1)
+            if not ABORT and sc > alpha:
                 sc = -negamax(depth - 1, -beta, -alpha, ply + 1)
         unmake(ply)
         if ABORT:
@@ -412,7 +412,7 @@ def negamax(depth, alpha, beta, ply):
             break
     sc_store = best + ply if best > MATE - 200 else best - ply if best < -MATE + 200 else best
     fl = 3 if best <= a0 else 2 if best >= beta else 1
-    TT[key] = (depth, sc_store, fl, bm, bc)
+    TT[key] = depth | fl << 6 | (sc_store + 262144) << 8 | bm << 27 | bc << 38
     return best
 
 
@@ -427,6 +427,8 @@ def choose(position, plies, legal):
     best_txt = order_list[0][2]
     best_sc = 0
     NODES_USED = 0
+    if len(TT) > 400000:
+        TT.clear()
     for d in range(1, MAXD + 1):
         LIMIT = NODES if d > 1 else 0
         ABORT = False
