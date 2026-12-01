@@ -23,6 +23,12 @@ for s in range(32):
         STEP.append(r1 * 4 + (f1 >> 1) if 0 <= r1 < 8 and 0 <= f1 < 8 else -1)
         r2, f2 = r + 2 * dr, f + 2 * df
         JUMP.append(r2 * 4 + (f2 >> 1) if 0 <= r2 < 8 and 0 <= f2 < 8 else -1)
+EVEN = 0x0F0F0F0F
+ODD = 0xF0F0F0F0
+FH = 0x08080808
+FA = 0x01010101
+FH2 = 0x80808080
+M32 = 0xFFFFFFFF
 
 # ---- piece-square tables, Black perspective; White mirrors via 31-sq ----
 ADV = [0, 0, 2, 4, 7, 11, 16, 0]
@@ -160,6 +166,82 @@ def add_jump(start, land, crowns, taken, ply, n, path, out):
     return n + 1
 
 
+def quiet(us, occ):
+    """Quiet (non-capture) moves of the side to move, via bitboard shifts.
+
+    Even ranks hold even files, odd ranks odd files, so a step is +4/+5 (NE),
+    +3/+4 (NW), -4/-3 (SE), -5/-4 (SW) by the source rank's parity; an
+    odd-rank target came from an even-rank source and back.
+    """
+    kg = us & K
+    e = us & EVEN
+    o = us & ODD
+    ke = kg & EVEN
+    ko = kg & ODD
+    out = []
+    if SIDE == 0:
+        crown = 0xF0000000
+        t = ((e << 4 | (o & ~FH2) << 5) & ~occ & M32)
+        while t:
+            lsb = t & -t
+            to = lsb.bit_length() - 1
+            t ^= lsb
+            frm = to - 4 if (to >> 2) & 1 else to - 5
+            out.append(frm | (to << 5) | (1 << 10 if (not (K >> frm) & 1 and to >= 28) else 0))
+        t = (((e & ~FA) << 3 | o << 4) & ~occ & M32)
+        while t:
+            lsb = t & -t
+            to = lsb.bit_length() - 1
+            t ^= lsb
+            frm = to - 3 if (to >> 2) & 1 else to - 4
+            out.append(frm | (to << 5) | (1 << 10 if (not (K >> frm) & 1 and to >= 28) else 0))
+        t = ((ke >> 4 | (ko & ~FH2) >> 3) & ~occ)
+        while t:
+            lsb = t & -t
+            to = lsb.bit_length() - 1
+            t ^= lsb
+            frm = to + 4 if (to >> 2) & 1 else to + 3
+            out.append(frm | (to << 5))
+        t = (((ke & ~FA) >> 5 | ko >> 4) & ~occ)
+        while t:
+            lsb = t & -t
+            to = lsb.bit_length() - 1
+            t ^= lsb
+            frm = to + 5 if (to >> 2) & 1 else to + 4
+            out.append(frm | (to << 5))
+    else:
+        crown = 15
+        t = ((e >> 4 | (o & ~FH2) >> 3) & ~occ)
+        while t:
+            lsb = t & -t
+            to = lsb.bit_length() - 1
+            t ^= lsb
+            frm = to + 4 if (to >> 2) & 1 else to + 3
+            out.append(frm | (to << 5) | (1 << 10 if (not (K >> frm) & 1 and to < 4) else 0))
+        t = (((e & ~FA) >> 5 | o >> 4) & ~occ)
+        while t:
+            lsb = t & -t
+            to = lsb.bit_length() - 1
+            t ^= lsb
+            frm = to + 5 if (to >> 2) & 1 else to + 4
+            out.append(frm | (to << 5) | (1 << 10 if (not (K >> frm) & 1 and to < 4) else 0))
+        t = ((ke << 4 | (ko & ~FH2) << 5) & ~occ & M32)
+        while t:
+            lsb = t & -t
+            to = lsb.bit_length() - 1
+            t ^= lsb
+            frm = to - 4 if (to >> 2) & 1 else to - 5
+            out.append(frm | (to << 5))
+        t = (((ke & ~FA) << 3 | ko << 4) & ~occ & M32)
+        while t:
+            lsb = t & -t
+            to = lsb.bit_length() - 1
+            t ^= lsb
+            frm = to - 3 if (to >> 2) & 1 else to - 4
+            out.append(frm | (to << 5))
+    return out
+
+
 def gen(ply):
     """Generate legal moves of side to move into ML[ply]/MC[ply]."""
     us = B if SIDE == 0 else W
@@ -179,21 +261,10 @@ def gen(ply):
         n = jumps(sq, sq, king, f, l, occ & ~lsb, them, 0, crown, ply, n, None, None)
     if n:
         return n
-    p = us
-    while p:
-        lsb = p & -p
-        sq = lsb.bit_length() - 1
-        p ^= lsb
-        king = (K >> sq) & 1
-        f = 0 if king else first
-        l = 3 if king else first + 1
-        base = sq * 4
-        for d in range(f, l + 1):
-            to = STEP[base + d]
-            if to >= 0 and not (occ >> to) & 1:
-                ML[ply][n] = sq | (to << 5) | (1 << 10 if (not king and (crown >> to) & 1) else 0)
-                MC[ply][n] = 0
-                n += 1
+    for m in quiet(us, occ):
+        ML[ply][n] = m
+        MC[ply][n] = 0
+        n += 1
     return n
 
 
@@ -216,20 +287,8 @@ def gen_root():
         jumps(sq, sq, king, f, l, occ & ~lsb, them, 0, crown, 0, 0, [sq], out)
     if out:
         return out
-    p = us
-    while p:
-        lsb = p & -p
-        sq = lsb.bit_length() - 1
-        p ^= lsb
-        king = (K >> sq) & 1
-        f = 0 if king else first
-        l = 3 if king else first + 1
-        base = sq * 4
-        for d in range(f, l + 1):
-            to = STEP[base + d]
-            if to >= 0 and not (occ >> to) & 1:
-                m = sq | (to << 5) | (1 << 10 if (not king and (crown >> to) & 1) else 0)
-                out.append((m, 0, sq_name(sq) + sq_name(to)))
+    for m in quiet(us, occ):
+        out.append((m, 0, sq_name(m & 31) + sq_name((m >> 5) & 31)))
     return out
 
 
