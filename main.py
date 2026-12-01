@@ -1,282 +1,2 @@
-import json,os,sys,urllib.request
-from urllib.error import HTTPError
-D=40
-V=180
-Q=3
-M=100000
-U=os.environ.get("MAKEFUN_ENV_URL") or sys.exit("MAKEFUN_ENV_URL is not set")
-F="abcdefgh"
-R=[s>>2 for s in range(32)]
-L=[((s&3)<<1)|((s>>2)&1) for s in range(32)]
-S=[]
-J=[]
-for s in range(32):
- r,f=R[s],L[s]
- for dr,df in ((1,-1),(1,1),(-1,-1),(-1,1)):
-  r1,f1=r+dr,f+df;S.append(r1*4+(f1>>1) if 0<=r1<8 and 0<=f1<8 else -1)
-  r2,f2=r+2*dr,f+2*df;J.append(r2*4+(f2>>1) if 0<=r2<8 and 0<=f2<8 else -1)
-A=[0,0,2,4,7,11,16,0]
-P=[0]*32
-I=[0]*32
-for s in range(32):
- r,f=R[s],L[s];m=A[r]
- if 2<=r<=5 and 2<=f<=5:m+=3
- if f==0 or f==7:m-=1
- if r==0:m+=8 if f in (2,6) else 4 if f==4 else 0
- P[s]=m;I[s]=3*(min(f,7-f)+min(r,7-r))-6
-def _z(x):
- x=(x+0x9E3779B97F4A7C15)&0xFFFFFFFFFFFFFFFF
- x=((x^(x>>30))*0xBF58476D1CE4E5B9)&0xFFFFFFFFFFFFFFFF
- x=((x^(x>>27))*0x94D049BB133111EB)&0xFFFFFFFFFFFFFFFF
- return x^(x>>31)
-_Z=[_z(i+1) for i in range(129)]
-Z=_Z[:128]
-Y=_Z[128]
-CK=[i*0x9E3779B9 for i in range(41)]
-B=W=K=0
-d=0
-c=0
-y=0
-m=0
-v=0
-u=0
-z=0
-N=0
-T=0
-X=False
-G=16000
-TT={}
-KL=[0]*400
-H=[[0]*1024,[0]*1024]
-ML=[[0]*64 for _ in range(200)]
-MC=[[0]*64 for _ in range(200)]
-E=[None]*200
-EVEN=0x0F0F0F0F
-ODD=0xF0F0F0F0
-FA=0x01010101
-FH2=0x80808080
-M32=0xFFFFFFFF
-def f(s):return F[L[s]]+str(R[s]+1)
-def S_(p,pl):
- global B,W,K,d,c,y,m,v,u,z
- b=w=k=0;ma=po=np=0;h=0
- t=p.split()
- for s,ch in enumerate(t[0]):
-  if ch=='.':continue
-  np+=1
-  if ch=='b' or ch=='B':
-   b|=1<<s;ma+=V if ch=='B' else 100;po+=I[s] if ch=='B' else P[s]
-   if ch=='B':k|=1<<s
-   h^=Z[(0 if ch=='b' else 1)*32+s]
-  else:
-   w|=1<<s;ma-=V if ch=='W' else 100;po-=I[31-s] if ch=='W' else P[31-s]
-   if ch=='W':k|=1<<s
-   h^=Z[(2 if ch=='w' else 3)*32+s]
- B,W,K=b,w,k;d=0 if t[1]=='b' else 1;c=int(t[2]);y=pl;m,v,u=ma,po,np;z=h^(Y if d else 0)
-def j(a,sq,kg,fi,la,oc,th,ta,cr,pl,n,pa,ou):
- an=False;base=sq*4
- for dd in range(fi,la+1):
-  ln=J[base+dd]
-  if ln<0 or (oc>>ln)&1:continue
-  md=S[base+dd]
-  if not (th>>md)&1:continue
-  an=True;t=ta|(1<<md)
-  if not kg and (cr>>ln)&1:
-   if pa is not None:pa.append(ln)
-   n=w_(a,ln,True,t,pl,n,pa,ou)
-   if pa is not None:pa.pop()
-  else:
-   if pa is not None:pa.append(ln)
-   n=j(a,ln,kg,fi,la,oc&~(1<<md),th&~(1<<md),t,cr,pl,n,pa,ou)
-   if pa is not None:pa.pop()
- if not an and ta:n=w_(a,sq,False,ta,pl,n,pa,ou)
- return n
-def w_(a,ln,cr,ta,pl,n,pa,ou):
- mm=a|(ln<<5)|(1<<10 if cr else 0)
- if ou is not None:
-  tx="".join(f(x) for x in pa)
-  for mm2,cc,tt in ou:
-   if mm2==mm and cc==ta:return n
-  ou.append((mm,ta,tx));return n
- ls=ML[pl];cp=MC[pl]
- for i in range(n-1,-1,-1):
-  if (ls[i]&31)!=a:break
-  if ls[i]==mm and cp[i]==ta:return n
- ls[n]=mm;cp[n]=ta;return n+1
-def t_(us,oc):
- kg=us&K;e=us&EVEN;o=us&ODD;ke=kg&EVEN;ko=kg&ODD;ou=[]
- if d==0:
-  t=((e<<4|(o&~FH2)<<5)&~oc&M32)
-  while t:
-   lb=t&-t;to=lb.bit_length()-1;t^=lb;fr=to-4 if (to>>2)&1 else to-5;ou.append(fr|(to<<5)|(1<<10 if (not (K>>fr)&1 and to>=28) else 0))
-  t=(((e&~FA)<<3|o<<4)&~oc&M32)
-  while t:
-   lb=t&-t;to=lb.bit_length()-1;t^=lb;fr=to-3 if (to>>2)&1 else to-4;ou.append(fr|(to<<5)|(1<<10 if (not (K>>fr)&1 and to>=28) else 0))
-  t=((ke>>4|(ko&~FH2)>>3)&~oc)
-  while t:
-   lb=t&-t;to=lb.bit_length()-1;t^=lb;fr=to+4 if (to>>2)&1 else to+3;ou.append(fr|(to<<5))
-  t=(((ke&~FA)>>5|ko>>4)&~oc)
-  while t:
-   lb=t&-t;to=lb.bit_length()-1;t^=lb;fr=to+5 if (to>>2)&1 else to+4;ou.append(fr|(to<<5))
- else:
-  t=((e>>4|(o&~FH2)>>3)&~oc)
-  while t:
-   lb=t&-t;to=lb.bit_length()-1;t^=lb;fr=to+4 if (to>>2)&1 else to+3;ou.append(fr|(to<<5)|(1<<10 if (not (K>>fr)&1 and to<4) else 0))
-  t=(((e&~FA)>>5|o>>4)&~oc)
-  while t:
-   lb=t&-t;to=lb.bit_length()-1;t^=lb;fr=to+5 if (to>>2)&1 else to+4;ou.append(fr|(to<<5)|(1<<10 if (not (K>>fr)&1 and to<4) else 0))
-  t=((ke<<4|(ko&~FH2)<<5)&~oc&M32)
-  while t:
-   lb=t&-t;to=lb.bit_length()-1;t^=lb;fr=to-4 if (to>>2)&1 else to-5;ou.append(fr|(to<<5))
-  t=(((ke&~FA)<<3|ko<<4)&~oc&M32)
-  while t:
-   lb=t&-t;to=lb.bit_length()-1;t^=lb;fr=to-3 if (to>>2)&1 else to-4;ou.append(fr|(to<<5))
- return ou
-def n_(pl):
- us=B if d==0 else W;th=W if d==0 else B;oc=us|th;cr=0xF0000000 if d==0 else 15;fi=0 if d==0 else 2;n=0;pc=us
- while pc:
-  lb=pc&-pc;sq=lb.bit_length()-1;pc^=lb;kg=(K>>sq)&1;ff=0 if kg else fi;ll=3 if kg else fi+1;n=j(sq,sq,kg,ff,ll,oc&~lb,th,0,cr,pl,n,None,None)
- if n:return n
- for mm in t_(us,oc):ML[pl][n]=mm;MC[pl][n]=0;n+=1
- return n
-def r_():
- us=B if d==0 else W;th=W if d==0 else B;oc=us|th;cr=0xF0000000 if d==0 else 15;fi=0 if d==0 else 2;ou=[];pc=us
- while pc:
-  lb=pc&-pc;sq=lb.bit_length()-1;pc^=lb;kg=(K>>sq)&1;ff=0 if kg else fi;ll=3 if kg else fi+1;j(sq,sq,kg,ff,ll,oc&~lb,th,0,cr,0,0,[sq],ou)
- if ou:return ou
- for mm in t_(us,oc):ou.append((mm,0,f(mm&31)+f((mm>>5)&31)))
- return ou
-def k_(mm,ta,pl):
- global B,W,K,d,c,y,m,v,u,z
- E[pl]=(B,W,K,d,c,m,v,u,z);fr=mm&31;to=(mm>>5)&31;cr=(mm>>10)&1;us=d;wk=(K>>fr)&1;t=ta
- while t:
-  lb=t&-t;s=lb.bit_length()-1;t^=lb;ck=(K>>s)&1;z^=Z[(2+ck)*32+s] if us==0 else Z[ck*32+s]
-  if us==0:m+=V if ck else 100;v+=I[31-s] if ck else P[31-s]
-  else:m-=V if ck else 100;v-=I[s] if ck else P[s]
- u-=ta.bit_count();z^=Z[(us*2+wk)*32+fr];nk=wk or cr;z^=Z[(us*2+nk)*32+to];z^=Y
- if us==0:
-  v-=I[fr] if wk else P[fr];v+=I[to] if nk else P[to]
-  if not wk and nk:m+=V-100
-  B=(B^(1<<fr))|(1<<to);W&=~ta
- else:
-  v+=I[31-fr] if wk else P[31-fr];v-=I[31-to] if nk else P[31-to]
-  if not wk and nk:m-=V-100
-  W=(W^(1<<fr))|(1<<to);B&=~ta
- if wk:K^=(1<<fr)|(1<<to)
- elif nk:K|=1<<to
- K&=~ta;c=0 if ta else c+1;d=us^1;y+=1
-def x_(pl):
- global B,W,K,d,c,y,m,v,u,z
- B,W,K,d,c,m,v,u,z=E[pl];y-=1
-def e_():
- t=m*(24-u);tr=t//96 if t>=0 else -((-t)//96);s=m+v+tr
- if d:s=-s
- if s>0:s-=c*Q
- elif s<0:s+=c*Q
- return s
-def o_(pl,n,tm,tc):
- ml=ML[pl];mc=MC[pl];hi=H[d];k0=KL[pl*2];k1=KL[pl*2+1];sc=[]
- for i in range(n):
-  mm=ml[i];cc=mc[i]
-  if mm==tm and cc==tc:s=600000
-  elif cc:s=500000+(cc.bit_count()+2*(cc&K).bit_count())*10+((mm>>10)&1)
-  elif (mm>>10)&1:s=400000
-  elif mm==k0:s=300001
-  elif mm==k1:s=300000
-  else:s=hi[mm&1023]
-  sc.append((-s,i))
- sc.sort();nm=[ml[i] for _,i in sc];nc=[mc[i] for _,i in sc];ML[pl][:n]=nm;MC[pl][:n]=nc
-def q_():
- us=B if d==0 else W;th=W if d==0 else B;oc=us|th;fi=0 if d==0 else 2;mo=False;pc=us
- while pc:
-  lb=pc&-pc;sq=lb.bit_length()-1;pc^=lb;kg=(K>>sq)&1;ff=0 if kg else fi;ll=3 if kg else fi+1;base=sq*4
-  for dd in range(ff,ll+1):
-   md=S[base+dd];ln=J[base+dd]
-   if md>=0:
-    if (th>>md)&1 and ln>=0 and not (oc>>ln)&1:return 1
-    if not (oc>>md)&1:mo=True
- return 2 if mo else 0
-def s_(de,al,be,pl):
- global N,X
- N+=1
- if T and N>=T:X=True;return 0
- if c>=40:return 0
- if y>=400:return 0
- ky=z^CK[c];en=TT.get(ky);tm=-1;tc=0
- if en is not None:
-  sc=((en>>8)&524287)-262144;fl=(en>>6)&3;tm=(en>>27)&2047;tc=(en>>38)&0xFFFFFFFF
-  if (en&63)>=de:
-   if sc>M-200:sc-=pl
-   elif sc<-M+200:sc+=pl
-   if fl==1:return sc
-   if fl==2 and sc>=be:return sc
-   if fl==3 and sc<=al:return sc
- if de<=0:
-  qp=q_()
-  if qp==0:return -M+pl
-  if qp==2:return e_()
- n=n_(pl)
- if n==0:return -M+pl
- cp=MC[pl][0]!=0
- if de<0:de=0
- if de<=2 and not cp:
-  ev=e_()
-  if ev+(150 if de==1 else 300)<al:return ev
- if n>1:o_(pl,n,tm,tc)
- ml=ML[pl];mc=MC[pl];a0=al;be2=-M-1;bm=ml[0];bc=mc[0];k0=KL[pl*2];k1=KL[pl*2+1]
- for i in range(n):
-  mm=ml[i];cc=mc[i];k_(mm,cc,pl)
-  if i==0:sc=-s_(de-1,-be,-al,pl+1)
-  else:
-   rd=1 if (de>=3 and i>=3 and cc==0 and not (mm>>10)&1 and mm!=k0 and mm!=k1) else 0
-   sc=-s_(de-1-rd,-al-1,-al,pl+1)
-   if not X and sc>al:sc=-s_(de-1,-be,-al,pl+1)
-  x_(pl)
-  if X:return 0
-  if sc>be2:be2=sc;bm=mm;bc=cc
-  if sc>al:al=sc
-  if al>=be:
-   if cc==0 and not (mm>>10)&1:
-    if KL[pl*2]!=mm:KL[pl*2+1]=KL[pl*2];KL[pl*2]=mm
-    H[d][mm&1023]+=de*de+1
-   break
- ss=be2+pl if be2>M-200 else be2-pl if be2<-M+200 else be2
- fl=3 if be2<=a0 else 2 if be2>=be else 1
- TT[ky]=de|fl<<6|(ss+262144)<<8|bm<<27|bc<<38
- return be2
-def h_(po,pl,le):
- global T,N,X
- S_(po,pl);ro=r_()
- if len(ro)==1:return ro[0][2],0
- ol=[(mm,cc,tx,0) for (mm,cc,tx) in ro];bt=ol[0][2];bs=0;N=0;pm=0
- if len(TT)>400000:TT.clear()
- for dd in range(1,D+1):
-  if dd>2 and N+2*pm>G:break
-  N0=N;T=G if dd>1 else 0;X=False;al=-M-1;sc2=[]
-  for (mm,cc,tx,_) in ol:
-   k_(mm,cc,0);sc=-s_(dd-1,-M-1,-al,1);x_(0)
-   if X:break
-   sc2.append((mm,cc,tx,sc))
-   if sc>al:al=sc
-  if X or not sc2:break
-  pm=N-N0
-  sc2.sort(key=lambda x:-x[3]);ol=sc2;bt=sc2[0][2];bs=sc2[0][3]
-  if bs>=M-200:break
- return bt,bs
-def p_(pa,bo):
- rq=urllib.request.Request(U+pa,data=json.dumps(bo).encode(),headers={"content-type":"application/json"})
- try:
-  with urllib.request.urlopen(rq) as r:return json.load(r)
- except HTTPError as e:sys.exit(f"{pa}: HTTP {e.code} {e.read().decode(errors='replace')}")
-def main():
- while True:
-  g=p_("/game",{})
-  if g["status"]=="done":break
-  while g["status"]=="your_move":
-   mv,sc=h_(g["position"],g["plies"],g["legal_moves"])
-   if mv not in g["legal_moves"]:
-    print(f"WARN {mv} not in {g['legal_moves']} {g['position']}",file=sys.stderr);mv=g["legal_moves"][0]
-   g=p_("/move",{"game":g["game"],"move":mv})
-  print(f"game {g['game']}: {g.get('outcome')} by {g.get('reason')}",file=sys.stderr)
- print(f"done: {g.get('wins')} won, {g.get('draws')} drawn, {g.get('losses')} lost",file=sys.stderr)
-if __name__=="__main__":main()
+#coding:l1
+import lzma;exec(lzma.decompress('\x000\0\0$\0\0\0\0\0\0\x004œ%Å¯^´Ìû•2i%]Æ×ˆ6œcçş›è˜‰¸•c6‹ËÒ9yXaâ6ó!EeOÇé1¤üX«%·Åƒ¸Â‰nâı¥½}¾™ÑŞA¤…èŞWË_ìV|;¸î‡‰ô\'‚_eåÀÁ³¹Ôc+ş–{Tp\\}é¼o)=8bä¾©Y²ÉÊ]©k6ºÍ8ŞÙîÔ?ŠîÖ±IodŞAÂ;	RK†7Ğtu5öOüØ†l¦«ï"¤Ñì%²"L}VÙĞ¿cD®P‘LiH¢ƒ_(PÇç‰wWqh8(‚Ç¬\\¹€HŠ¥&^Ü%³wxö<ÿè€pöúËN,Ú^=Ô.ÍZˆi\\ÛßÚ"ÂL®[e¾³Hæb3­Xk9be[¬ÆĞSÊûxÂgú ‹Œnœpå÷#"*2—ßÇ¤5Ú÷t§Â&Ç»)¬³PNÕç¸ÚÛûš E½/‰¼¾ôl¦ûU(Œ¯wÌá	üpì#@â[ùÓëK %púF¦fº÷há¿ò÷›·ùgÍ%œ=ï_÷ÙY\'¶­®D Ç|Û-år[i¬¤hÂ$ĞrÿV4IŒûü˜›ßùÃ½¢rBi­¯\0Öiaâxe~\0‚’ÈêÎÍTwûF4´ÈÆ5GlĞÃË¾øÇµîõŞAGBVNZÎÜ€«¹‡j¯¸ãßX»=uGòŠ£ŠZ RÍÏ\'¸¢š x–‰¹Ô©ì÷ÅnÜË`ı©Ñ¦¿à.±jzJu¯ÅĞ÷Òƒü7D5ôé“4x½œpÀÓeË{è>Q¡ŒœŠÅöì’½ò±dŒŠî,Äú§xê\nÒ; ¯–Íå0ÈÚá“Ë²v©‘_ÔDêÓÏ™³)e;±6†Š"gŒ	Ã°]Aï£È€ÙÆ¾Fÿ~a{J§ş°LÇ™©\\]­¹{ÛVwÎ¡t¬æx&w«å«íÒv¬’Ã“¤(êÃHO¹Ã0D†FÏ¨–Hğ›y5M™ëÍGPsÚoù²º}=£ºÂƒ_Kõ÷¸µ5·\0<êƒ7.N>ÛıÓ”Úı¬ÌôŒ2[²)CNˆlÁĞ,Ü,®ín”µÎŸ86ö(D±/Ã×\0¤IWn§áˆ‡Ù­ñU`òÃX?]…ÿ·«ÓÒ ªö°^l¥’„Î¾t–®¡áˆ!~-ı<^ØOóQ"€ {œ¨j0šÓ¥*M×ÙHèi–à`Pc|ÌàÎ®Í‚WQ¼)\0MŠ ÒØ‘ŠôV­aGév:\\‹2y×üz²°:hháÛã˜Æ4À‚¼›¢ø½‡i+i”ñ#‰N¯7¯~<â‚ƒâ%	{¿,öB·E&g>VbÏƒÒÇñÉ´<+¯iã<vø«¡<à8H\rñéã"wÑAÈp_1¨g5§4L\nè$<VÍ\\+Oo•1íúáï?ùA^¿ğ²–ÀÊ€Î6ÔéakNŒ[\0ğÒ¾:D,t”Ì·K|áš² ­eÉ¿4ÔØd¡œÅ¢Á•\\§‹TXisC*)oÿ€Ç\0Ïd29ë_ëõ7­6`¿8ØûÜ)½Ï­ÖÛğë…=«r\\^*{ífã¡¬³E}B+\r\0äÄe\\_•ccl¬íØCÔÚŒ…;\r¬ïÃ)& ÀX ¼*Ñ/ÎAòûgÂ‹LÕ)*­áÓvÙ¦<Ù,65´J+b|Ş£ÛõÉe”¿¤«¤+€æxb|gNÉ…×õKë›Öéğ«ãôù¶à!F.îXqœÌs[!GA£Ó×Åpš§œsñw¹~Ê€d6€ïw÷àMóHhïà÷ééÿó\ráäğ±ÓÄ5Üûù"êÀ ~3m8‘³êÇŠaà_#L‰L0O¼œˆØ2‰€WÂ×‘øœcJ.OÆ üËèÿª²m×˜|±ÒMÇ³F»¶"a¼Í–GÌÇtÙ¡óªËhŸTê8;iP·¹y—G½Şo6}É{Phµeã¾l»~!&–Ú˜‘§‚™oo´òÉfnöâá5­U…óf¤NheC·—Ÿ\nìÁñ]‡•Ü–§ÄÁçcôëdm0„UNZVÄ\nbÉ…¨#ƒ^÷(û´i¥/·«X\0B®œ;á—şm\'ÕÄW@¢T‘•LxĞ—üuÙÁ®Nk%®k‘Şê£$VÊ\níš”KÙâjZ|0ü¦¹ÉÇ•±[z›±ï¡§^¤†/Ù ’/^ã$íní÷ïª°¸!d_("sÌª:ˆú¢5¬…¥6Õ º4ØçéuCu¬lTç1®–k#œ"¿2ÿ;á¦4?¾4°z™ƒ’o+è$1l£İ>ë\r{âVúëz»«cÙ$ƒr°ï£©©bA«Š¡¨}$)LŞŠ_ lÆ}Æõ®1É9ªƒ¸àŒ!ğazqÍ¿vO…M©CÍ{È	+3ßW2H²xapÜá.RÄ+&¡1ÄÜ\\²ÇÊ+ÀŸiW]fP`"¶Ô‘¿^<-\0ŞÀph.kŞLÒæ $@“ĞÅ\0‹Ökø/+¶!Jô,]VEÀ½a#µHÿºe á¥ ­µtªÆ\rğ•©tÿU$•›ókrš)SêÂ„gU="`­äOæ(XtUO$+]I–ùîÔ¢\0,Ï Ô\'>ØM*\n3»»ÚÍ¼©Ø¢;´^{](¨˜+–Òs)¼-$ç•çKBáÅVøSSoŒ ‰^ã!íD1?”^\rÂĞ+ìKgœË£²ÄV“etß•±K+fïc‚ÿD¬1ÎO-\\™Rf4yG[5-L«f]»KùŒuªá\r?&ÍáŠq5øW…œ™íĞÂ yqÁDû††dQ=›>L‚À:ã÷Õr,w‘C[¼äƒ\0rïŸ”“óÒÔDô\'˜+)Õ•]Ée¶w.NÓã‰ğ·½TI{ŞE´1’ü¿TRkwõÍÖ\'›ÀÇ³ıäÎãC?xˆ[ìzùR´sƒl‹vz£áğÒÓÊAwº3zû	Œj~€5¯L~ã\nK¸ÿÅ\0ìÒí•·øÍî&²P¿û•ø¢1fÂü¿ ÚĞw“€Ü´wÁİÅ^YVËı…nf°òN$œ¡ÓõG‘(¹xëı³Bøµ>\'KG)—ìÔÿ†{ãHlÕøÁİ5)\n‚\0¤ª_¶ªYë„(Ğe‘ú‹S½‡«@®±’+€ö%šŒŸüÓ},Õ†äÅ"0l\0bœ†46}YÊ¬Ù\\BŞŒğ€\n×mPœ=E¥ÍdµùTñ®ìi—ğaE{¡gW©ìTz7¯w½™:«5ŒŠ‰ì÷oHÂ[ª\\Úä½R3Ãkêi¥½a+•xÃ¼\'¨	ßøs’ey0Y=Şáaf£Æ§·Fìî™‘d	õ˜jF°ú>Æ¶fs ´§\'™Zæ¹	Xa¹™˜à1¢ĞYN¢I¬Nùˆxºi¡¼7»!yï>`i¬~+Wcù«û*íÀ ‹‰ƒ;D"]\nÚò¾+ŞyĞMeÚë0¼1|1*±Íºz”–¦Ã¦npN;\nó´²UµÎYßüLb«¸wÛ¶Jg]ØM8“—ILägÑ;b>çD«<\r-ı;(‚´çjKƒÜ‹ivù®f=DŞ5ş/"+¿¡+dÇØÆ€eªXªÄËá\'W¸\\³÷?®“¢ã¶pN;DGx½‚i¥J€BíÖ#ÃVÔ#Ùğ"ø—ñ¤ˆi“iŒNÙ9\rAŸV.?ûˆ|	ıH%Æ½Ñój¸ZˆƒÜµ£©èq™¥è\'?ÂÇÌéÔùŒ)›ÓöÁÙyƒÚkÜ%2áôÚ%MDR[7;W/O÷èQ2‹±ƒhS«\0ÈÜ Ìp¦²V–õÂIèó…Šda¬›QĞ´N(ÄÀKü¶_O“IŸõª ®¡/‰r–“jËË\r…(—ë½d®{øşÊtŠ!^Ò×Í¦íK¿Ü8?e\'ú+ş¬mƒZ_ùĞ1.&¿œ‚´gJv	\0H)ömµásçÿjØ‡Ã&‡ÏæQ–~tÊJÍ¹ã¡ñ£WcºRA;\\3\rÓ$¦u]_ëTë¨do¤Ñ°¦Ö-_MÏ×Œ%Õº)ÅpĞ‡R µ¬7ºÆ\'ş•ËÍ6ù;ÒêÏy\\0m§/ûøZzıø‹[gu„úŞ!H\\z»ß\x002Èÿãä_c$åI‘Êõ|õı}—ÍˆSÇÈ)ø\'wÔ¢ÈyÑO‡€˜âß´¬x2Àö ¥ÕØQj¨¶(õşU„µ2~\0-§Å]ô‚¥Q©‡¹Iì\x002Ö\'nÔû?î“«bYÁˆ×d%d˜,?ŠõvGÂ:VğäÍû!W;pÅu]\0Vx=Ú¾r‚*:z|OÛË¹wõeºŸß‚h	×V¹RĞ¯¬r£õúÖ\r‘ş!ÖêêJ—xÇ{.ƒ=¾$ó}_d§–Õğa>ı™ÆÛÏ×¯&ó5îßQqB< ¶ªt|h¥¹ƒ5s»l–—û¹j®gÖUÑ‚tò££0JLDÜiË:/y.7±\'àƒİ».8IPc«â:Ës¤òáwã÷³«äÑ²4vlg«`©Mä7kÑøü€2Ä¹ääAu²PŠh€~&Ç!E<ıÃxj²R-9•~*êqÄœ'.encode('l1')))
