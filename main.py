@@ -388,7 +388,12 @@ def negamax(depth, alpha, beta, ply):
         m = ml[i]
         c = mc[i]
         make(m, c, ply)
-        sc = -negamax(depth - 1, -beta, -alpha, ply + 1)
+        if i == 0:
+            sc = -negamax(depth - 1, -beta, -alpha, ply + 1)
+        else:
+            sc = -negamax(depth - 1, -alpha - 1, -alpha, ply + 1)
+            if not ABORT and alpha < sc < beta:
+                sc = -negamax(depth - 1, -beta, -alpha, ply + 1)
         unmake(ply)
         if ABORT:
             return 0
@@ -472,9 +477,6 @@ def main():
                 print(f"WARN chosen {mv} not in legal {g['legal_moves']} pos {g['position']}",
                       file=sys.stderr)
                 mv = g["legal_moves"][0]
-            if sc <= -MATE + 200:
-                post("/resign", {"game": g["game"]})
-                break
             g = post("/move", {"game": g["game"], "move": mv})
         print(f"game {g['game']}: {g.get('outcome')} by {g.get('reason')}",
               file=sys.stderr)
