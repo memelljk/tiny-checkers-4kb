@@ -490,7 +490,7 @@ def choose(position, plies, legal):
     best_txt = order_list[0][2]
     best_sc = 0
     NODES_USED = 0
-    BUD = 20000 if NPC <= 12 else 12000
+    BUD = 12000
     if len(TT) > 400000:
         TT.clear()
     for d in range(1, MAXD + 1):
