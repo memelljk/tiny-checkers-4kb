@@ -411,6 +411,10 @@ def negamax(depth, alpha, beta, ply):
         return evaluate()
     if depth < 0:
         depth = 0
+    if depth <= 2 and not capture:
+        ev = evaluate()
+        if ev + (150 if depth == 1 else 300) < alpha:
+            return ev
     key = HASH ^ (QUIET * 0x9E3779B9)
     ent = TT.get(key)
     tt_m = -1
@@ -477,7 +481,7 @@ def negamax(depth, alpha, beta, ply):
 
 def choose(position, plies, legal):
     """Pick a move string. Returns (move_text, score)."""
-    global LIMIT, NODES_USED, ABORT
+    global LIMIT, NODES_USED, ABORT, BUD
     setup(position, plies)
     root = gen_root()
     if len(root) == 1:
@@ -486,10 +490,11 @@ def choose(position, plies, legal):
     best_txt = order_list[0][2]
     best_sc = 0
     NODES_USED = 0
+    BUD = 20000 if NPC <= 12 else 12000
     if len(TT) > 400000:
         TT.clear()
     for d in range(1, MAXD + 1):
-        LIMIT = NODES if d > 1 else 0
+        LIMIT = BUD if d > 1 else 0
         ABORT = False
         alpha = -MATE - 1
         scored = []
