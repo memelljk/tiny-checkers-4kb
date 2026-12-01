@@ -1,554 +1,266 @@
-import json, os, sys, urllib.request
+import json,os,sys,urllib.request
 from urllib.error import HTTPError
-
-# ---- tunables ----
-NODES = 12000      # fixed node budget per move (determinism: never a clock)
-MAXD = 40          # max iterative-deepening depth
-KVAL = 260         # king value (man = 100)
-QW = 1             # quiet-ply draw pull, centipawns per ply
-MATE = 100000
-
-ENV = os.environ.get("MAKEFUN_ENV_URL") or sys.exit("MAKEFUN_ENV_URL is not set")
-FILES = "abcdefgh"
-
-# ---- geometry tables (square = rank*4 + file//2) ----
-RANK = [s >> 2 for s in range(32)]
-FILE = [((s & 3) << 1) | ((s >> 2) & 1) for s in range(32)]
-STEP = []
-JUMP = []
+D=40
+V=260
+Q=1
+M=100000
+U=os.environ.get("MAKEFUN_ENV_URL") or sys.exit("MAKEFUN_ENV_URL is not set")
+F="abcdefgh"
+R=[s>>2 for s in range(32)]
+L=[((s&3)<<1)|((s>>2)&1) for s in range(32)]
+S=[]
+J=[]
 for s in range(32):
-    r, f = RANK[s], FILE[s]
-    for dr, df in ((1, -1), (1, 1), (-1, -1), (-1, 1)):
-        r1, f1 = r + dr, f + df
-        STEP.append(r1 * 4 + (f1 >> 1) if 0 <= r1 < 8 and 0 <= f1 < 8 else -1)
-        r2, f2 = r + 2 * dr, f + 2 * df
-        JUMP.append(r2 * 4 + (f2 >> 1) if 0 <= r2 < 8 and 0 <= f2 < 8 else -1)
-EVEN = 0x0F0F0F0F
-ODD = 0xF0F0F0F0
-FH = 0x08080808
-FA = 0x01010101
-FH2 = 0x80808080
-M32 = 0xFFFFFFFF
-
-# ---- piece-square tables, Black perspective; White mirrors via 31-sq ----
-ADV = [0, 0, 2, 4, 7, 11, 16, 0]
-PMAN = [0] * 32
-PKING = [0] * 32
+ r,f=R[s],L[s]
+ for dr,df in ((1,-1),(1,1),(-1,-1),(-1,1)):
+  r1,f1=r+dr,f+df;S.append(r1*4+(f1>>1) if 0<=r1<8 and 0<=f1<8 else -1)
+  r2,f2=r+2*dr,f+2*df;J.append(r2*4+(f2>>1) if 0<=r2<8 and 0<=f2<8 else -1)
+A=[0,0,2,4,7,11,16,0]
+P=[0]*32
+I=[0]*32
 for s in range(32):
-    r, f = RANK[s], FILE[s]
-    m = ADV[r]
-    if 2 <= r <= 5 and 2 <= f <= 5:
-        m += 3
-    if f == 0 or f == 7:
-        m -= 1
-    if r == 0:
-        m += 8 if f in (2, 6) else 4 if f == 4 else 0
-    PMAN[s] = m
-    PKING[s] = 3 * (min(f, 7 - f) + min(r, 7 - r)) - 6
-
-# ---- zobrist keys, deterministic splitmix64 ----
-def _sm(x):
-    x = (x + 0x9E3779B97F4A7C15) & 0xFFFFFFFFFFFFFFFF
-    x = ((x ^ (x >> 30)) * 0xBF58476D1CE4E5B9) & 0xFFFFFFFFFFFFFFFF
-    x = ((x ^ (x >> 27)) * 0x94D049BB133111EB) & 0xFFFFFFFFFFFFFFFF
-    return x ^ (x >> 31)
-
-_Z = [_sm(i + 1) for i in range(4 * 32 + 1)]
-Z = _Z[:128]
-ZSIDE = _Z[128]
-
-# ---- search state (globals for speed) ----
-B = W = K = 0       # bitboards: black, white, kings
-SIDE = 0            # 0 black, 1 white
-QUIET = 0           # plies since last capture
-PLY = 0             # plies played in this game
-MAT = 0             # material, Black perspective (man 100, king KVAL)
-POS = 0             # pst sum, Black perspective
-NPC = 0             # piece count
-HASH = 0
-NODES_USED = 0
-LIMIT = 0
-ABORT = False
-TT = {}
-KILL = [0] * (2 * 200)
-HIST = [[0] * 1024, [0] * 1024]
-ML = [[0] * 64 for _ in range(200)]
-MC = [[0] * 64 for _ in range(200)]
-UNDO = [None] * 200
-
-
-def sq_name(s):
-    return FILES[FILE[s]] + str(RANK[s] + 1)
-
-
-def setup(pos_str, plies):
-    """Load a position string: 32 letters + side + quiet."""
-    global B, W, K, SIDE, QUIET, PLY, MAT, POS, NPC, HASH
-    b = w = k = 0
-    mat = pos = npc = 0
-    h = 0
-    fields = pos_str.split()
-    for s, ch in enumerate(fields[0]):
-        if ch == '.':
-            continue
-        npc += 1
-        if ch == 'b' or ch == 'B':
-            b |= 1 << s
-            mat += KVAL if ch == 'B' else 100
-            pos += PKING[s] if ch == 'B' else PMAN[s]
-            if ch == 'B':
-                k |= 1 << s
-            h ^= Z[(0 if ch == 'b' else 1) * 32 + s]
-        else:
-            w |= 1 << s
-            mat -= KVAL if ch == 'W' else 100
-            pos -= PKING[31 - s] if ch == 'W' else PMAN[31 - s]
-            if ch == 'W':
-                k |= 1 << s
-            h ^= Z[(2 if ch == 'w' else 3) * 32 + s]
-    B, W, K = b, w, k
-    SIDE = 0 if fields[1] == 'b' else 1
-    QUIET = int(fields[2])
-    PLY = plies
-    MAT, POS, NPC = mat, pos, npc
-    HASH = h ^ (ZSIDE if SIDE else 0)
-
-
-def jumps(start, sq, king, first, last, occ, them, taken, crown, ply, n, path, out):
-    """Recursive multi-jump generation. Returns new n."""
-    any_j = False
-    base = sq * 4
-    for d in range(first, last + 1):
-        land = JUMP[base + d]
-        if land < 0 or (occ >> land) & 1:
-            continue
-        mid = STEP[base + d]
-        if not (them >> mid) & 1:
-            continue
-        any_j = True
-        t = taken | (1 << mid)
-        if not king and (crown >> land) & 1:
-            if path is not None:
-                path.append(land)
-            n = add_jump(start, land, True, t, ply, n, path, out)
-            if path is not None:
-                path.pop()
-        else:
-            if path is not None:
-                path.append(land)
-            n = jumps(start, land, king, first, last, occ & ~(1 << mid),
-                      them & ~(1 << mid), t, crown, ply, n, path, out)
-            if path is not None:
-                path.pop()
-    if not any_j and taken:
-        n = add_jump(start, sq, False, taken, ply, n, path, out)
-    return n
-
-
-def add_jump(start, land, crowns, taken, ply, n, path, out):
-    m = start | (land << 5) | (1 << 10 if crowns else 0)
-    if out is not None:
-        txt = "".join(sq_name(x) for x in path)
-        for (mm, cc, tt) in out:
-            if mm == m and cc == taken:
-                return n
-        out.append((m, taken, txt))
-        return n
-    lst = ML[ply]
-    cap = MC[ply]
-    for i in range(n - 1, -1, -1):
-        if (lst[i] & 31) != start:
-            break
-        if lst[i] == m and cap[i] == taken:
-            return n
-    lst[n] = m
-    cap[n] = taken
-    return n + 1
-
-
-def quiet(us, occ):
-    """Quiet (non-capture) moves of the side to move, via bitboard shifts.
-
-    Even ranks hold even files, odd ranks odd files, so a step is +4/+5 (NE),
-    +3/+4 (NW), -4/-3 (SE), -5/-4 (SW) by the source rank's parity; an
-    odd-rank target came from an even-rank source and back.
-    """
-    kg = us & K
-    e = us & EVEN
-    o = us & ODD
-    ke = kg & EVEN
-    ko = kg & ODD
-    out = []
-    if SIDE == 0:
-        crown = 0xF0000000
-        t = ((e << 4 | (o & ~FH2) << 5) & ~occ & M32)
-        while t:
-            lsb = t & -t
-            to = lsb.bit_length() - 1
-            t ^= lsb
-            frm = to - 4 if (to >> 2) & 1 else to - 5
-            out.append(frm | (to << 5) | (1 << 10 if (not (K >> frm) & 1 and to >= 28) else 0))
-        t = (((e & ~FA) << 3 | o << 4) & ~occ & M32)
-        while t:
-            lsb = t & -t
-            to = lsb.bit_length() - 1
-            t ^= lsb
-            frm = to - 3 if (to >> 2) & 1 else to - 4
-            out.append(frm | (to << 5) | (1 << 10 if (not (K >> frm) & 1 and to >= 28) else 0))
-        t = ((ke >> 4 | (ko & ~FH2) >> 3) & ~occ)
-        while t:
-            lsb = t & -t
-            to = lsb.bit_length() - 1
-            t ^= lsb
-            frm = to + 4 if (to >> 2) & 1 else to + 3
-            out.append(frm | (to << 5))
-        t = (((ke & ~FA) >> 5 | ko >> 4) & ~occ)
-        while t:
-            lsb = t & -t
-            to = lsb.bit_length() - 1
-            t ^= lsb
-            frm = to + 5 if (to >> 2) & 1 else to + 4
-            out.append(frm | (to << 5))
-    else:
-        crown = 15
-        t = ((e >> 4 | (o & ~FH2) >> 3) & ~occ)
-        while t:
-            lsb = t & -t
-            to = lsb.bit_length() - 1
-            t ^= lsb
-            frm = to + 4 if (to >> 2) & 1 else to + 3
-            out.append(frm | (to << 5) | (1 << 10 if (not (K >> frm) & 1 and to < 4) else 0))
-        t = (((e & ~FA) >> 5 | o >> 4) & ~occ)
-        while t:
-            lsb = t & -t
-            to = lsb.bit_length() - 1
-            t ^= lsb
-            frm = to + 5 if (to >> 2) & 1 else to + 4
-            out.append(frm | (to << 5) | (1 << 10 if (not (K >> frm) & 1 and to < 4) else 0))
-        t = ((ke << 4 | (ko & ~FH2) << 5) & ~occ & M32)
-        while t:
-            lsb = t & -t
-            to = lsb.bit_length() - 1
-            t ^= lsb
-            frm = to - 4 if (to >> 2) & 1 else to - 5
-            out.append(frm | (to << 5))
-        t = (((ke & ~FA) << 3 | ko << 4) & ~occ & M32)
-        while t:
-            lsb = t & -t
-            to = lsb.bit_length() - 1
-            t ^= lsb
-            frm = to - 3 if (to >> 2) & 1 else to - 4
-            out.append(frm | (to << 5))
-    return out
-
-
-def gen(ply):
-    """Generate legal moves of side to move into ML[ply]/MC[ply]."""
-    us = B if SIDE == 0 else W
-    them = W if SIDE == 0 else B
-    occ = us | them
-    crown = 0xF0000000 if SIDE == 0 else 15
-    first = 0 if SIDE == 0 else 2
-    n = 0
-    pcs = us
-    while pcs:
-        lsb = pcs & -pcs
-        sq = lsb.bit_length() - 1
-        pcs ^= lsb
-        king = (K >> sq) & 1
-        f = 0 if king else first
-        l = 3 if king else first + 1
-        n = jumps(sq, sq, king, f, l, occ & ~lsb, them, 0, crown, ply, n, None, None)
-    if n:
-        return n
-    for m in quiet(us, occ):
-        ML[ply][n] = m
-        MC[ply][n] = 0
-        n += 1
-    return n
-
-
-def gen_root():
-    """Root move generation with full path text."""
-    us = B if SIDE == 0 else W
-    them = W if SIDE == 0 else B
-    occ = us | them
-    crown = 0xF0000000 if SIDE == 0 else 15
-    first = 0 if SIDE == 0 else 2
-    out = []
-    pcs = us
-    while pcs:
-        lsb = pcs & -pcs
-        sq = lsb.bit_length() - 1
-        pcs ^= lsb
-        king = (K >> sq) & 1
-        f = 0 if king else first
-        l = 3 if king else first + 1
-        jumps(sq, sq, king, f, l, occ & ~lsb, them, 0, crown, 0, 0, [sq], out)
-    if out:
-        return out
-    for m in quiet(us, occ):
-        out.append((m, 0, sq_name(m & 31) + sq_name((m >> 5) & 31)))
-    return out
-
-
-def make(m, taken, ply):
-    global B, W, K, SIDE, QUIET, PLY, MAT, POS, NPC, HASH
-    UNDO[ply] = (B, W, K, SIDE, QUIET, MAT, POS, NPC, HASH)
-    frm = m & 31
-    to = (m >> 5) & 31
-    crowned = (m >> 10) & 1
-    us = SIDE
-    was_king = (K >> frm) & 1
-    t = taken
-    while t:
-        lsb = t & -t
-        s = lsb.bit_length() - 1
-        t ^= lsb
-        ck = (K >> s) & 1
-        HASH ^= Z[(2 + ck) * 32 + s] if us == 0 else Z[ck * 32 + s]
-        if us == 0:
-            MAT += KVAL if ck else 100
-            POS += PKING[31 - s] if ck else PMAN[31 - s]
-        else:
-            MAT -= KVAL if ck else 100
-            POS -= PKING[s] if ck else PMAN[s]
-    NPC -= taken.bit_count()
-    HASH ^= Z[(us * 2 + was_king) * 32 + frm]
-    now_king = was_king or crowned
-    HASH ^= Z[(us * 2 + now_king) * 32 + to]
-    HASH ^= ZSIDE
-    if us == 0:
-        POS -= PKING[frm] if was_king else PMAN[frm]
-        POS += PKING[to] if now_king else PMAN[to]
-        if not was_king and now_king:
-            MAT += KVAL - 100
-        B = (B ^ (1 << frm)) | (1 << to)
-        W &= ~taken
-    else:
-        POS += PKING[31 - frm] if was_king else PMAN[31 - frm]
-        POS -= PKING[31 - to] if now_king else PMAN[31 - to]
-        if not was_king and now_king:
-            MAT -= KVAL - 100
-        W = (W ^ (1 << frm)) | (1 << to)
-        B &= ~taken
-    if was_king:
-        K ^= (1 << frm) | (1 << to)
-    elif now_king:
-        K |= 1 << to
-    K &= ~taken
-    QUIET = 0 if taken else QUIET + 1
-    SIDE = us ^ 1
-    PLY += 1
-
-
-def unmake(ply):
-    global B, W, K, SIDE, QUIET, PLY, MAT, POS, NPC, HASH
-    B, W, K, SIDE, QUIET, MAT, POS, NPC, HASH = UNDO[ply]
-    PLY -= 1
-
-
-def evaluate():
-    """Score from side-to-move perspective."""
-    t = MAT * (24 - NPC)
-    tr = t // 96 if t >= 0 else -((-t) // 96)
-    s = MAT + POS + tr
-    if SIDE:
-        s = -s
-    if s > 0:
-        s -= QUIET * QW
-    elif s < 0:
-        s += QUIET * QW
-    return s
-
-
-def order(ply, n, tt_m, tt_c):
-    """Sort ML[ply]/MC[ply] best-first, in place."""
-    ml = ML[ply]
-    mc = MC[ply]
-    hist = HIST[SIDE]
-    k0 = KILL[ply * 2]
-    k1 = KILL[ply * 2 + 1]
-    scored = []
-    for i in range(n):
-        m = ml[i]
-        c = mc[i]
-        if m == tt_m and c == tt_c:
-            s = 600000
-        elif c:
-            s = 500000 + (c.bit_count() + 2 * (c & K).bit_count()) * 10 + ((m >> 10) & 1)
-        elif (m >> 10) & 1:
-            s = 400000
-        elif m == k0:
-            s = 300001
-        elif m == k1:
-            s = 300000
-        else:
-            s = hist[m & 1023]
-        scored.append((-s, i))
-    scored.sort()
-    nm = [ml[i] for _, i in scored]
-    nc = [mc[i] for _, i in scored]
-    ML[ply][:n] = nm
-    MC[ply][:n] = nc
-
-
-def negamax(depth, alpha, beta, ply):
-    global NODES_USED, ABORT
-    NODES_USED += 1
-    if LIMIT and NODES_USED >= LIMIT:
-        ABORT = True
-        return 0
-    if QUIET >= 40:
-        return 0
-    n = gen(ply)
-    if n == 0:
-        return -MATE + ply
-    if PLY >= 400:
-        return 0
-    capture = MC[ply][0] != 0
-    if depth <= 0 and not capture:
-        return evaluate()
-    if depth < 0:
-        depth = 0
-    if depth <= 2 and not capture:
-        ev = evaluate()
-        if ev + (150 if depth == 1 else 300) < alpha:
-            return ev
-    key = HASH ^ (QUIET * 0x9E3779B9)
-    ent = TT.get(key)
-    tt_m = -1
-    tt_c = 0
-    if ent is not None:
-        sc = ((ent >> 8) & 524287) - 262144
-        fl = (ent >> 6) & 3
-        tt_m = (ent >> 27) & 2047
-        tt_c = (ent >> 38) & 0xFFFFFFFF
-        if (ent & 63) >= depth:
-            if sc > MATE - 200:
-                sc -= ply
-            elif sc < -MATE + 200:
-                sc += ply
-            if fl == 1:
-                return sc
-            if fl == 2 and sc >= beta:
-                return sc
-            if fl == 3 and sc <= alpha:
-                return sc
-    if n > 1:
-        order(ply, n, tt_m, tt_c)
-    ml = ML[ply]
-    mc = MC[ply]
-    a0 = alpha
-    best = -MATE - 1
-    bm = ml[0]
-    bc = mc[0]
-    k0 = KILL[ply * 2]
-    k1 = KILL[ply * 2 + 1]
-    for i in range(n):
-        m = ml[i]
-        c = mc[i]
-        make(m, c, ply)
-        if i == 0:
-            sc = -negamax(depth - 1, -beta, -alpha, ply + 1)
-        else:
-            red = 1 if (depth >= 3 and i >= 3 and c == 0 and not (m >> 10) & 1
-                        and m != k0 and m != k1) else 0
-            sc = -negamax(depth - 1 - red, -alpha - 1, -alpha, ply + 1)
-            if not ABORT and sc > alpha:
-                sc = -negamax(depth - 1, -beta, -alpha, ply + 1)
-        unmake(ply)
-        if ABORT:
-            return 0
-        if sc > best:
-            best = sc
-            bm = m
-            bc = c
-        if sc > alpha:
-            alpha = sc
-        if alpha >= beta:
-            if c == 0 and not (m >> 10) & 1:
-                if KILL[ply * 2] != m:
-                    KILL[ply * 2 + 1] = KILL[ply * 2]
-                    KILL[ply * 2] = m
-                HIST[SIDE][m & 1023] += depth * depth + 1
-            break
-    sc_store = best + ply if best > MATE - 200 else best - ply if best < -MATE + 200 else best
-    fl = 3 if best <= a0 else 2 if best >= beta else 1
-    TT[key] = depth | fl << 6 | (sc_store + 262144) << 8 | bm << 27 | bc << 38
-    return best
-
-
-def choose(position, plies, legal):
-    """Pick a move string. Returns (move_text, score)."""
-    global LIMIT, NODES_USED, ABORT, BUD
-    setup(position, plies)
-    root = gen_root()
-    if len(root) == 1:
-        return root[0][2], 0
-    order_list = [(m, c, txt, 0) for (m, c, txt) in root]
-    best_txt = order_list[0][2]
-    best_sc = 0
-    NODES_USED = 0
-    BUD = 12000
-    if len(TT) > 400000:
-        TT.clear()
-    for d in range(1, MAXD + 1):
-        LIMIT = BUD if d > 1 else 0
-        ABORT = False
-        alpha = -MATE - 1
-        scored = []
-        for (m, c, txt, _) in order_list:
-            make(m, c, 0)
-            sc = -negamax(d - 1, -MATE - 1, -alpha, 1)
-            unmake(0)
-            if ABORT:
-                break
-            scored.append((m, c, txt, sc))
-            if sc > alpha:
-                alpha = sc
-        if ABORT or not scored:
-            break
-        scored.sort(key=lambda x: -x[3])
-        order_list = scored
-        best_txt = scored[0][2]
-        best_sc = scored[0][3]
-        if best_sc >= MATE - 200:
-            break
-    return best_txt, best_sc
-
-
-# ---- env driver ----
-def post(path, body):
-    req = urllib.request.Request(
-        ENV + path,
-        data=json.dumps(body).encode(),
-        headers={"content-type": "application/json"},
-    )
-    try:
-        with urllib.request.urlopen(req) as res:
-            return json.load(res)
-    except HTTPError as e:
-        sys.exit(f"{path}: HTTP {e.code} {e.read().decode(errors='replace')}")
-
-
+ r,f=R[s],L[s];m=A[r]
+ if 2<=r<=5 and 2<=f<=5:m+=3
+ if f==0 or f==7:m-=1
+ if r==0:m+=8 if f in (2,6) else 4 if f==4 else 0
+ P[s]=m;I[s]=3*(min(f,7-f)+min(r,7-r))-6
+def _z(x):
+ x=(x+0x9E3779B97F4A7C15)&0xFFFFFFFFFFFFFFFF
+ x=((x^(x>>30))*0xBF58476D1CE4E5B9)&0xFFFFFFFFFFFFFFFF
+ x=((x^(x>>27))*0x94D049BB133111EB)&0xFFFFFFFFFFFFFFFF
+ return x^(x>>31)
+_Z=[_z(i+1) for i in range(129)]
+Z=_Z[:128]
+Y=_Z[128]
+B=W=K=0
+d=0
+c=0
+y=0
+m=0
+v=0
+u=0
+z=0
+N=0
+T=0
+X=False
+G=12000
+TT={}
+KL=[0]*400
+H=[[0]*1024,[0]*1024]
+ML=[[0]*64 for _ in range(200)]
+MC=[[0]*64 for _ in range(200)]
+E=[None]*200
+EVEN=0x0F0F0F0F
+ODD=0xF0F0F0F0
+FA=0x01010101
+FH2=0x80808080
+M32=0xFFFFFFFF
+def f(s):return F[L[s]]+str(R[s]+1)
+def S_(p,pl):
+ global B,W,K,d,c,y,m,v,u,z
+ b=w=k=0;ma=po=np=0;h=0
+ t=p.split()
+ for s,ch in enumerate(t[0]):
+  if ch=='.':continue
+  np+=1
+  if ch=='b' or ch=='B':
+   b|=1<<s;ma+=V if ch=='B' else 100;po+=I[s] if ch=='B' else P[s]
+   if ch=='B':k|=1<<s
+   h^=Z[(0 if ch=='b' else 1)*32+s]
+  else:
+   w|=1<<s;ma-=V if ch=='W' else 100;po-=I[31-s] if ch=='W' else P[31-s]
+   if ch=='W':k|=1<<s
+   h^=Z[(2 if ch=='w' else 3)*32+s]
+ B,W,K=b,w,k;d=0 if t[1]=='b' else 1;c=int(t[2]);y=pl;m,v,u=ma,po,np;z=h^(Y if d else 0)
+def j(a,sq,kg,fi,la,oc,th,ta,cr,pl,n,pa,ou):
+ an=False;base=sq*4
+ for dd in range(fi,la+1):
+  ln=J[base+dd]
+  if ln<0 or (oc>>ln)&1:continue
+  md=S[base+dd]
+  if not (th>>md)&1:continue
+  an=True;t=ta|(1<<md)
+  if not kg and (cr>>ln)&1:
+   if pa is not None:pa.append(ln)
+   n=w_(a,ln,True,t,pl,n,pa,ou)
+   if pa is not None:pa.pop()
+  else:
+   if pa is not None:pa.append(ln)
+   n=j(a,ln,kg,fi,la,oc&~(1<<md),th&~(1<<md),t,cr,pl,n,pa,ou)
+   if pa is not None:pa.pop()
+ if not an and ta:n=w_(a,sq,False,ta,pl,n,pa,ou)
+ return n
+def w_(a,ln,cr,ta,pl,n,pa,ou):
+ mm=a|(ln<<5)|(1<<10 if cr else 0)
+ if ou is not None:
+  tx="".join(f(x) for x in pa)
+  for mm2,cc,tt in ou:
+   if mm2==mm and cc==ta:return n
+  ou.append((mm,ta,tx));return n
+ ls=ML[pl];cp=MC[pl]
+ for i in range(n-1,-1,-1):
+  if (ls[i]&31)!=a:break
+  if ls[i]==mm and cp[i]==ta:return n
+ ls[n]=mm;cp[n]=ta;return n+1
+def t_(us,oc):
+ kg=us&K;e=us&EVEN;o=us&ODD;ke=kg&EVEN;ko=kg&ODD;ou=[]
+ if d==0:
+  t=((e<<4|(o&~FH2)<<5)&~oc&M32)
+  while t:
+   lb=t&-t;to=lb.bit_length()-1;t^=lb;fr=to-4 if (to>>2)&1 else to-5;ou.append(fr|(to<<5)|(1<<10 if (not (K>>fr)&1 and to>=28) else 0))
+  t=(((e&~FA)<<3|o<<4)&~oc&M32)
+  while t:
+   lb=t&-t;to=lb.bit_length()-1;t^=lb;fr=to-3 if (to>>2)&1 else to-4;ou.append(fr|(to<<5)|(1<<10 if (not (K>>fr)&1 and to>=28) else 0))
+  t=((ke>>4|(ko&~FH2)>>3)&~oc)
+  while t:
+   lb=t&-t;to=lb.bit_length()-1;t^=lb;fr=to+4 if (to>>2)&1 else to+3;ou.append(fr|(to<<5))
+  t=(((ke&~FA)>>5|ko>>4)&~oc)
+  while t:
+   lb=t&-t;to=lb.bit_length()-1;t^=lb;fr=to+5 if (to>>2)&1 else to+4;ou.append(fr|(to<<5))
+ else:
+  t=((e>>4|(o&~FH2)>>3)&~oc)
+  while t:
+   lb=t&-t;to=lb.bit_length()-1;t^=lb;fr=to+4 if (to>>2)&1 else to+3;ou.append(fr|(to<<5)|(1<<10 if (not (K>>fr)&1 and to<4) else 0))
+  t=(((e&~FA)>>5|o>>4)&~oc)
+  while t:
+   lb=t&-t;to=lb.bit_length()-1;t^=lb;fr=to+5 if (to>>2)&1 else to+4;ou.append(fr|(to<<5)|(1<<10 if (not (K>>fr)&1 and to<4) else 0))
+  t=((ke<<4|(ko&~FH2)<<5)&~oc&M32)
+  while t:
+   lb=t&-t;to=lb.bit_length()-1;t^=lb;fr=to-4 if (to>>2)&1 else to-5;ou.append(fr|(to<<5))
+  t=(((ke&~FA)<<3|ko<<4)&~oc&M32)
+  while t:
+   lb=t&-t;to=lb.bit_length()-1;t^=lb;fr=to-3 if (to>>2)&1 else to-4;ou.append(fr|(to<<5))
+ return ou
+def n_(pl):
+ us=B if d==0 else W;th=W if d==0 else B;oc=us|th;cr=0xF0000000 if d==0 else 15;fi=0 if d==0 else 2;n=0;pc=us
+ while pc:
+  lb=pc&-pc;sq=lb.bit_length()-1;pc^=lb;kg=(K>>sq)&1;ff=0 if kg else fi;ll=3 if kg else fi+1;n=j(sq,sq,kg,ff,ll,oc&~lb,th,0,cr,pl,n,None,None)
+ if n:return n
+ for mm in t_(us,oc):ML[pl][n]=mm;MC[pl][n]=0;n+=1
+ return n
+def r_():
+ us=B if d==0 else W;th=W if d==0 else B;oc=us|th;cr=0xF0000000 if d==0 else 15;fi=0 if d==0 else 2;ou=[];pc=us
+ while pc:
+  lb=pc&-pc;sq=lb.bit_length()-1;pc^=lb;kg=(K>>sq)&1;ff=0 if kg else fi;ll=3 if kg else fi+1;j(sq,sq,kg,ff,ll,oc&~lb,th,0,cr,0,0,[sq],ou)
+ if ou:return ou
+ for mm in t_(us,oc):ou.append((mm,0,f(mm&31)+f((mm>>5)&31)))
+ return ou
+def k_(mm,ta,pl):
+ global B,W,K,d,c,y,m,v,u,z
+ E[pl]=(B,W,K,d,c,m,v,u,z);fr=mm&31;to=(mm>>5)&31;cr=(mm>>10)&1;us=d;wk=(K>>fr)&1;t=ta
+ while t:
+  lb=t&-t;s=lb.bit_length()-1;t^=lb;ck=(K>>s)&1;z^=Z[(2+ck)*32+s] if us==0 else Z[ck*32+s]
+  if us==0:m+=V if ck else 100;v+=I[31-s] if ck else P[31-s]
+  else:m-=V if ck else 100;v-=I[s] if ck else P[s]
+ u-=ta.bit_count();z^=Z[(us*2+wk)*32+fr];nk=wk or cr;z^=Z[(us*2+nk)*32+to];z^=Y
+ if us==0:
+  v-=I[fr] if wk else P[fr];v+=I[to] if nk else P[to]
+  if not wk and nk:m+=V-100
+  B=(B^(1<<fr))|(1<<to);W&=~ta
+ else:
+  v+=I[31-fr] if wk else P[31-fr];v-=I[31-to] if nk else P[31-to]
+  if not wk and nk:m-=V-100
+  W=(W^(1<<fr))|(1<<to);B&=~ta
+ if wk:K^=(1<<fr)|(1<<to)
+ elif nk:K|=1<<to
+ K&=~ta;c=0 if ta else c+1;d=us^1;y+=1
+def x_(pl):
+ global B,W,K,d,c,y,m,v,u,z
+ B,W,K,d,c,m,v,u,z=E[pl];y-=1
+def e_():
+ t=m*(24-u);tr=t//96 if t>=0 else -((-t)//96);s=m+v+tr
+ if d:s=-s
+ if s>0:s-=c*Q
+ elif s<0:s+=c*Q
+ return s
+def o_(pl,n,tm,tc):
+ ml=ML[pl];mc=MC[pl];hi=H[d];k0=KL[pl*2];k1=KL[pl*2+1];sc=[]
+ for i in range(n):
+  mm=ml[i];cc=mc[i]
+  if mm==tm and cc==tc:s=600000
+  elif cc:s=500000+(cc.bit_count()+2*(cc&K).bit_count())*10+((mm>>10)&1)
+  elif (mm>>10)&1:s=400000
+  elif mm==k0:s=300001
+  elif mm==k1:s=300000
+  else:s=hi[mm&1023]
+  sc.append((-s,i))
+ sc.sort();nm=[ml[i] for _,i in sc];nc=[mc[i] for _,i in sc];ML[pl][:n]=nm;MC[pl][:n]=nc
+def s_(de,al,be,pl):
+ global N,X
+ N+=1
+ if T and N>=T:X=True;return 0
+ if c>=40:return 0
+ n=n_(pl)
+ if n==0:return -M+pl
+ if y>=400:return 0
+ cp=MC[pl][0]!=0
+ if de<=0 and not cp:return e_()
+ if de<0:de=0
+ if de<=2 and not cp:
+  ev=e_()
+  if ev+(150 if de==1 else 300)<al:return ev
+ ky=z^(c*0x9E3779B9);en=TT.get(ky);tm=-1;tc=0
+ if en is not None:
+  sc=((en>>8)&524287)-262144;fl=(en>>6)&3;tm=(en>>27)&2047;tc=(en>>38)&0xFFFFFFFF
+  if (en&63)>=de:
+   if sc>M-200:sc-=pl
+   elif sc<-M+200:sc+=pl
+   if fl==1:return sc
+   if fl==2 and sc>=be:return sc
+   if fl==3 and sc<=al:return sc
+ if n>1:o_(pl,n,tm,tc)
+ ml=ML[pl];mc=MC[pl];a0=al;be2=-M-1;bm=ml[0];bc=mc[0];k0=KL[pl*2];k1=KL[pl*2+1]
+ for i in range(n):
+  mm=ml[i];cc=mc[i];k_(mm,cc,pl)
+  if i==0:sc=-s_(de-1,-be,-al,pl+1)
+  else:
+   rd=1 if (de>=3 and i>=3 and cc==0 and not (mm>>10)&1 and mm!=k0 and mm!=k1) else 0
+   sc=-s_(de-1-rd,-al-1,-al,pl+1)
+   if not X and sc>al:sc=-s_(de-1,-be,-al,pl+1)
+  x_(pl)
+  if X:return 0
+  if sc>be2:be2=sc;bm=mm;bc=cc
+  if sc>al:al=sc
+  if al>=be:
+   if cc==0 and not (mm>>10)&1:
+    if KL[pl*2]!=mm:KL[pl*2+1]=KL[pl*2];KL[pl*2]=mm
+    H[d][mm&1023]+=de*de+1
+   break
+ ss=be2+pl if be2>M-200 else be2-pl if be2<-M+200 else be2
+ fl=3 if be2<=a0 else 2 if be2>=be else 1
+ TT[ky]=de|fl<<6|(ss+262144)<<8|bm<<27|bc<<38
+ return be2
+def h_(po,pl,le):
+ global T,N,X
+ S_(po,pl);ro=r_()
+ if len(ro)==1:return ro[0][2],0
+ ol=[(mm,cc,tx,0) for (mm,cc,tx) in ro];bt=ol[0][2];bs=0;N=0
+ if len(TT)>400000:TT.clear()
+ for dd in range(1,D+1):
+  T=G if dd>1 else 0;X=False;al=-M-1;sc2=[]
+  for (mm,cc,tx,_) in ol:
+   k_(mm,cc,0);sc=-s_(dd-1,-M-1,-al,1);x_(0)
+   if X:break
+   sc2.append((mm,cc,tx,sc))
+   if sc>al:al=sc
+  if X or not sc2:break
+  sc2.sort(key=lambda x:-x[3]);ol=sc2;bt=sc2[0][2];bs=sc2[0][3]
+  if bs>=M-200:break
+ return bt,bs
+def p_(pa,bo):
+ rq=urllib.request.Request(U+pa,data=json.dumps(bo).encode(),headers={"content-type":"application/json"})
+ try:
+  with urllib.request.urlopen(rq) as r:return json.load(r)
+ except HTTPError as e:sys.exit(f"{pa}: HTTP {e.code} {e.read().decode(errors='replace')}")
 def main():
-    while True:
-        g = post("/game", {})
-        if g["status"] == "done":
-            break
-        while g["status"] == "your_move":
-            mv, sc = choose(g["position"], g["plies"], g["legal_moves"])
-            if mv not in g["legal_moves"]:
-                print(f"WARN chosen {mv} not in legal {g['legal_moves']} pos {g['position']}",
-                      file=sys.stderr)
-                mv = g["legal_moves"][0]
-            g = post("/move", {"game": g["game"], "move": mv})
-        print(f"game {g['game']}: {g.get('outcome')} by {g.get('reason')}",
-              file=sys.stderr)
-    print(f"done: {g.get('wins')} won, {g.get('draws')} drawn, {g.get('losses')} lost",
-          file=sys.stderr)
-
-
-if __name__ == "__main__":
-    main()
+ while True:
+  g=p_("/game",{})
+  if g["status"]=="done":break
+  while g["status"]=="your_move":
+   mv,sc=h_(g["position"],g["plies"],g["legal_moves"])
+   if mv not in g["legal_moves"]:
+    print(f"WARN {mv} not in {g['legal_moves']} {g['position']}",file=sys.stderr);mv=g["legal_moves"][0]
+   g=p_("/move",{"game":g["game"],"move":mv})
+  print(f"game {g['game']}: {g.get('outcome')} by {g.get('reason')}",file=sys.stderr)
+ print(f"done: {g.get('wins')} won, {g.get('draws')} drawn, {g.get('losses')} lost",file=sys.stderr)
+if __name__=="__main__":main()
